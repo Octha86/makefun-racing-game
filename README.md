@@ -9,9 +9,12 @@ Entry for make.fun's **"Make the best racing game"** bounty.
 ## The game
 
 Turbo Coast GP is a top-down seaside grand prix. You start sixth on the
-grid and race three laps of a winding coastal circuit — past grandstands,
-palm trees and beach umbrellas, with the sea never far away — against five
-rival cars with their own pace and racing lines. Blue boost pads give a
+grid and race three laps of a demanding coastal circuit — a tight
+hairpin, a flick-flack chicane and narrow sections where the road pinches
+in — past a paddock with team garages and pit lane, packed grandstands
+with flags, and giant trackside monitors showing the live standings.
+Palm trees, beach umbrellas and the sea are never far away. Five rival
+cars race with their own pace and racing lines. Blue boost pads give a
 burst of speed, the grass and sand steal your grip, and the handbrake lets
 you drift the hairpins. You start sixth; the rivals are beatable but they
 will not wait for you. The HUD shows your lap, position, speedometer,

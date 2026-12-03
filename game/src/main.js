@@ -17,10 +17,12 @@ let seed = 20261202;
 function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
 
 // ---------- track: closed Catmull-Rom spline ----------
+// v2 circuit: coastal sweep, tight hairpin, chicane, narrow bridge section.
 const CTRL = [
-  [0, -1500], [900, -1450], [1500, -950], [1250, -250], [1650, 350],
-  [1200, 950], [350, 800], [-150, 1250], [-950, 1050], [-1400, 450],
-  [-1050, -150], [-1500, -800], [-800, -1250],
+  [0, -1500], [850, -1480], [1450, -1050], [1180, -520], [1520, -80],
+  [1080, 180], [1420, 520], [1050, 900], [420, 760], [180, 1180],
+  [-420, 1050], [-700, 560], [-420, 180], [-780, -120], [-520, -520],
+  [-1050, -760], [-1480, -520], [-1520, -1050], [-820, -1300],
 ];
 const N = 720;               // centerline samples
 const ROAD = 150;            // road half-width
@@ -38,6 +40,10 @@ for (let i = 0; i < N; i++) {
   pts[i].tx = dx / m; pts[i].ty = dy / m;           // tangent
   pts[i].nx = -dy / m; pts[i].ny = dx / m;          // normal
   pts[i].ang = Math.atan2(dy, dx);
+  // variable width: narrow through chicane + hairpin, wide on straights
+  const u = i / N;
+  const narrow = Math.exp(-Math.pow((u - 0.30) / 0.045, 2)) + Math.exp(-Math.pow((u - 0.63) / 0.04, 2));
+  pts[i].w = ROAD - 52 * Math.min(1, narrow);
 }
 const BOOSTS = [90, 260, 430, 610];                 // boost pad sample indices
 const LAPS = 3;
@@ -157,7 +163,7 @@ function drivePlayer(dt, auto) {
     hand = !!keys.Space;
   }
   const dist = advance(c);
-  const offRoad = dist > ROAD - 18;
+  const offRoad = dist > pts[c.idx].w - 18;
   c.ang += steer * dt * (hand ? 3.4 : 2.35) * Math.min(1, speed / 160 + 0.15) * (speed > 5 ? 1 : 0);
   const fx = Math.cos(c.ang), fy = Math.sin(c.ang);
   const fwd = c.vx * fx + c.vy * fy;
@@ -178,9 +184,10 @@ function drivePlayer(dt, auto) {
   c.x += c.vx * dt; c.y += c.vy * dt;
   // soft barrier far off the road
   const n2 = nearest(c);
-  if (n2.dist > ROAD + 130) {
+  const lim = pts[n2.i].w + 130;
+  if (n2.dist > lim) {
     const p = pts[n2.i], dx = c.x - p.x, dy = c.y - p.y, m = Math.hypot(dx, dy) || 1;
-    c.x = p.x + dx / m * (ROAD + 130); c.y = p.y + dy / m * (ROAD + 130);
+    c.x = p.x + dx / m * lim; c.y = p.y + dy / m * lim;
     c.vx *= 0.55; c.vy *= 0.55;
   }
   // boost pads
@@ -268,15 +275,22 @@ function drawWorld(camX, camY, zoom) {
   stroke(ROAD * 2 + 560, '#ecd28f');                    // sand
   stroke(ROAD * 2 + 330, '#57b368');                    // grass
   stroke(ROAD * 2 + 300, '#4da85e');
-  // kerbs: alternating red/white edge segments
-  for (let i = 0; i < N; i += 6) {
-    const a = pts[i], b = pts[(i + 6) % N];
-    ctx.strokeStyle = (i / 6) % 2 ? '#e33f3f' : '#f6f6f6';
-    ctx.lineWidth = ROAD * 2 + 26; ctx.lineCap = 'butt';
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-  }
-  stroke(ROAD * 2, '#3c4149');                          // asphalt
-  stroke(ROAD * 2 - 14, '#454b55');
+  // road surface as variable-width ribbon (kerb underlay, then asphalt)
+  const ribbon = (extra, styleFn) => {
+    for (let i = 0; i < N; i += 3) {
+      const a = pts[i], b = pts[(i + 3) % N];
+      ctx.fillStyle = styleFn(i);
+      ctx.beginPath();
+      ctx.moveTo(a.x + a.nx * (a.w + extra), a.y + a.ny * (a.w + extra));
+      ctx.lineTo(b.x + b.nx * (b.w + extra), b.y + b.ny * (b.w + extra));
+      ctx.lineTo(b.x - b.nx * (b.w + extra), b.y - b.ny * (b.w + extra));
+      ctx.lineTo(a.x - a.nx * (a.w + extra), a.y - a.ny * (a.w + extra));
+      ctx.closePath(); ctx.fill();
+    }
+  };
+  ribbon(14, i => (i / 18 | 0) % 2 ? '#e33f3f' : '#f6f6f6');   // kerbs
+  ribbon(0, () => '#3c4149');                                   // asphalt
+  ribbon(-9, () => '#454b55');
   // centre dashes
   ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 7; ctx.setLineDash([46, 54]);
   ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
@@ -308,16 +322,77 @@ function drawWorld(camX, camY, zoom) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.save(); ctx.rotate(Math.PI / 2); ctx.fillText('TURBO COAST GP', 0, 0); ctx.restore();
   ctx.restore();
-  // grandstands
+  // ---- paddock & pit lane beside the start straight ----
+  {
+    const p0 = pts[6];
+    ctx.save(); ctx.translate(p0.x, p0.y); ctx.rotate(p0.ang);
+    ctx.fillStyle = '#5b6672'; ctx.fillRect(-620, ROAD + 58, 1240, 64);      // pit lane
+    ctx.fillStyle = '#f6f6f6';
+    for (let i = 0; i < 20; i++) ctx.fillRect(-610 + i * 62, ROAD + 86, 34, 7);
+    ctx.fillStyle = '#39424d'; ctx.fillRect(-640, ROAD + 122, 1280, 190);    // paddock apron
+    const teams = ['#f1c40f', '#8e44ad', '#2471a3', '#e67e22', '#229954', '#c0392b'];
+    for (let g = 0; g < 6; g++) {
+      const gx = -600 + g * 205;
+      ctx.fillStyle = '#dfe6ee'; ctx.fillRect(gx, ROAD + 150, 180, 132);     // garage
+      ctx.fillStyle = teams[g]; ctx.fillRect(gx, ROAD + 150, 180, 34);       // team banner
+      ctx.fillStyle = '#20303f'; ctx.font = 'bold 21px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.fillText('TEAM ' + (g + 1), gx + 90, ROAD + 168);
+      ctx.fillStyle = '#2b3540'; ctx.fillRect(gx + 22, ROAD + 196, 136, 86); // open bay
+      ctx.fillStyle = teams[g]; ctx.fillRect(gx + 52, ROAD + 232, 76, 26);   // car inside
+      ctx.fillStyle = '#fff'; ctx.fillRect(gx + 82, ROAD + 240, 16, 10);
+      for (let t = 0; t < 4; t++) {                                          // tyre stacks
+        ctx.fillStyle = '#16181d';
+        ctx.beginPath(); ctx.arc(gx + 16 + t * 4, ROAD + 300 - t * 13, 13, 0, 6.29); ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('PADDOCK', 0, ROAD + 140);
+    ctx.restore();
+  }
+  // ---- big trackside monitor: live standings ----
+  for (const mi of [26, 330]) {
+    const mp = pts[mi];
+    ctx.save();
+    ctx.translate(mp.x + mp.nx * (ROAD + 240), mp.y + mp.ny * (ROAD + 240));
+    ctx.rotate(mp.ang);
+    ctx.fillStyle = '#20303f'; ctx.fillRect(-16, 96, 32, 120);               // mast
+    ctx.fillStyle = '#101820'; ctx.fillRect(-215, -150, 430, 252);           // screen frame
+    ctx.fillStyle = '#0b2a44'; ctx.fillRect(-200, -135, 400, 222);
+    ctx.fillStyle = '#ffd166'; ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('LIVE  LAP ' + Math.min(LAPS, player.lap) + '/' + LAPS, 0, -106);
+    const order = [player, ...rivals].slice().sort((a, b) => b.prog - a.prog);
+    order.forEach((c, i) => {
+      const y = -66 + i * 29;
+      ctx.fillStyle = c.color; ctx.fillRect(-188, y - 11, 26, 22);
+      ctx.fillStyle = c === player ? '#ffd166' : '#fff';
+      ctx.font = 'bold 23px system-ui, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText((i + 1) + '. ' + c.name, -150, y);
+      ctx.textAlign = 'right';
+      ctx.fillText(c.finished ? fmt(c.finished) : 'LAP ' + Math.min(LAPS, c.lap), 188, y);
+    });
+    ctx.restore();
+  }
+  // grandstands: bigger, packed with spectators and flags
   for (const st of stands) {
     ctx.save(); ctx.translate(st.x, st.y); ctx.rotate(st.a);
-    ctx.fillStyle = '#7f8c9b'; ctx.fillRect(-150, -52, 300, 104);
-    ctx.fillStyle = '#95a5b8'; ctx.fillRect(-150, -52, 300, 26);
-    for (let i = 0; i < 90; i++) {
-      ctx.fillStyle = ['#ff6b6b', '#ffd166', '#4ecdc4', '#f7f7f7', '#5b8def'][i % 5];
-      ctx.fillRect(-142 + (i * 37) % 284, -18 + (i * 23) % 62, 7, 7);
+    ctx.fillStyle = '#6e7b8c'; ctx.fillRect(-210, -78, 420, 156);
+    for (let row = 0; row < 7; row++) {
+      ctx.fillStyle = row % 2 ? '#8494a8' : '#77879c';
+      ctx.fillRect(-210, -70 + row * 20, 420, 18);
+      for (let i = 0; i < 46; i++) {
+        ctx.fillStyle = ['#ff6b6b', '#ffd166', '#4ecdc4', '#f7f7f7', '#5b8def', '#f78fb3'][(i + row * 3) % 6];
+        ctx.beginPath();
+        ctx.arc(-198 + i * 8.8 + (row % 2) * 4, -61 + row * 20, 3.6, 0, 6.29); ctx.fill();
+      }
     }
-    ctx.fillStyle = '#e33f3f'; ctx.fillRect(-158, -66, 316, 16);
+    ctx.fillStyle = '#e33f3f'; ctx.fillRect(-222, -98, 444, 22);             // roof
+    for (let f = 0; f < 7; f++) {                                            // flags
+      const fx = -190 + f * 63;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(fx, -98); ctx.lineTo(fx, -140); ctx.stroke();
+      ctx.fillStyle = ['#ffd166', '#4ecdc4', '#ff6b6b'][f % 3];
+      ctx.beginPath(); ctx.moveTo(fx, -140); ctx.lineTo(fx + 34, -130); ctx.lineTo(fx, -120); ctx.fill();
+    }
     ctx.restore();
   }
   // umbrellas + palms
